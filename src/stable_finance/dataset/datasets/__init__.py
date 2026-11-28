@@ -8,4 +8,5 @@ is a new package here; datasets without a raw-file reader of their own come in
 through :mod:`stable_finance.dataset.ingest` instead.
 
 ``market1t``  the Polygon-derived one-second US-equity dataset, Market-1T
+``alpaca``    S&P 500 OHLCV bars downloaded from Alpaca, by month
 """

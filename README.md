@@ -57,6 +57,8 @@ src/stable_finance/
                            present often enough to estimate
     datasets/market1t/     Market-1T's one pipeline, a module per step:
                            spec, ingest, mosaic, views, daystore, tables
+    datasets/alpaca/       S&P 500 OHLCV bars from Alpaca, a month at a time:
+                           spec (schema, membership, reader) and download
 tests/                     mirrors the package: dataset/ and evaluation/<stage>/
 ```
 
@@ -120,6 +122,33 @@ mid = mid_price_sharpe(weights, realized_mid_returns)
 crossed = cross_spread_sharpe(
     weights, realized_mid_returns, best_bid, best_ask
 )
+```
+
+## Alpaca bars instead of Market-1T
+
+`sf-alpaca-download` fetches every name in the S&P 500 during a month
+(point-in-time membership, including names added or dropped mid-month) from
+Alpaca's market-data API, one trading day per file under `<root>/YYYY/MM/`.
+Bars are open, high, low, close, volume, VWAP and trade count, stamped at the
+bar's end, regular session only unless `--extended-hours`. A run that stops
+partway resumes at the first missing day.
+
+```bash
+export APCA_API_KEY_ID=... APCA_API_SECRET_KEY=...
+sf-alpaca-download --start 2024-01 --end 2024-06 --root /data/alpaca --timeframe 1Min
+```
+
+A month loads as a table, which is all `evaluation_inputs` needs. There are
+no quotes, so costs come from the bar-spread estimate:
+
+```python
+from stable_finance.dataset.datasets.alpaca import ALPACA_SCHEMA, decision_times, load_month
+
+frame = load_month("/data/alpaca", "2024-03")
+decisions = decision_times("/data/alpaca", "2024-03", step_seconds=300,
+                           stop_before_close_seconds=900)
+realized, market = sf.evaluation_inputs(frame, ALPACA_SCHEMA, decisions, [300, 900],
+                                        spread_lookback=1800)
 ```
 
 ## Forecasts to a target, to trades
