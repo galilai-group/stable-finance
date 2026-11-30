@@ -58,7 +58,7 @@ src/stable_finance/
     datasets/market1t/     Market-1T's one pipeline, a module per step:
                            spec, ingest, mosaic, views, daystore, tables
     datasets/alpaca/       S&P 500 OHLCV bars from Alpaca, a month at a time:
-                           spec (schema, membership, reader) and download
+                           spec (schema, membership, reader), download, audit
 tests/                     mirrors the package: dataset/ and evaluation/<stage>/
 ```
 
@@ -138,15 +138,28 @@ export APCA_API_KEY_ID=... APCA_API_SECRET_KEY=...
 sf-alpaca-download --start 2024-01 --end 2024-06 --root /data/alpaca --timeframe 1Min
 ```
 
-A month loads as a table, which is all `evaluation_inputs` needs. There are
-no quotes, so costs come from the bar-spread estimate:
+Then check it: Alpaca has served some names with the wrong split scaling, and
+nothing in the response says so. `sf-alpaca-audit` compares every stored
+day's last close with Alpaca's daily close and, with `--repair`, re-fetches
+names flagged on five or more days:
+
+```bash
+sf-alpaca-audit --root /data/alpaca --repair
+```
+
+The full one-minute store (2016-01 on, every S&P 500 member, 9.6 GB) is on the
+Hub as the private dataset `Humzahm/alpaca-sp500-1min`, and is the default
+root: readers use `$ALPACA_DIR` when it is set, otherwise that repo, fetching
+only the months they read into `$STABLE_FINANCE_CACHE` (needs `uv sync --extra
+hf` and a token with read access). A month loads as a table, which is all
+`evaluation_inputs` needs. There are no quotes, so costs come from the
+bar-spread estimate:
 
 ```python
 from stable_finance.dataset.datasets.alpaca import ALPACA_SCHEMA, decision_times, load_month
 
-frame = load_month("/data/alpaca", "2024-03")
-decisions = decision_times("/data/alpaca", "2024-03", step_seconds=300,
-                           stop_before_close_seconds=900)
+frame = load_month("2024-03")                     # or load_month("2024-03", "/data/alpaca")
+decisions = decision_times("2024-03", step_seconds=300, stop_before_close_seconds=900)
 realized, market = sf.evaluation_inputs(frame, ALPACA_SCHEMA, decisions, [300, 900],
                                         spread_lookback=1800)
 ```

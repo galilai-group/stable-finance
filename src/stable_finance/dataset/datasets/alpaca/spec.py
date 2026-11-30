@@ -26,6 +26,11 @@ STORE. ``<root>/YYYY/MM/`` holds one ``YYYY-MM-DD.npz`` per trading day and a
 members by snapshot date and the download settings. A month without
 ``month.json`` is incomplete; downloading it again fetches only the days that
 are missing.
+
+DEFAULT ROOT. Readers take ``root=None`` to mean ``$ALPACA_DIR`` when it is
+set, else :data:`ALPACA_HUB`, the one-minute store on the Hub (private: a
+token with read access is needed, ``hf auth login``). A Hub root downloads
+only the months read, into ``$STABLE_FINANCE_CACHE``.
 """
 
 from __future__ import annotations
@@ -34,6 +39,7 @@ import csv
 import datetime as dt
 import io
 import json
+import os
 import re
 from collections.abc import Iterable
 from pathlib import Path
@@ -71,6 +77,14 @@ TIMEFRAMES: dict[str, int | None] = {
 
 #: The first month Alpaca's historical stock bars cover.
 FIRST_MONTH = "2016-01"
+
+#: The S&P 500 one-minute store (2016-01 on, split-adjusted, SIP), on the Hub.
+ALPACA_HUB = "hf://datasets/Humzahm/alpaca-sp500-1min"
+
+
+def default_root() -> str:
+    """``$ALPACA_DIR`` when set, else :data:`ALPACA_HUB`."""
+    return os.environ.get("ALPACA_DIR") or ALPACA_HUB
 
 
 def bar_seconds(timeframe: str) -> int | None:
@@ -148,22 +162,23 @@ def read_month_meta(root: str | Path, month: str) -> dict:
     return json.loads(path.read_text())
 
 
-def load_month(root: str | Path, month: str, *,
+def load_month(month: str, root: str | Path | None = None, *,
                point_in_time: bool = False) -> dict[str, NDArray]:
     """One month of bars as columns ready for ``evaluation_inputs``.
 
     Returns ``timestamp`` (int64 epoch seconds, bar end), ``ticker`` (str)
     and :data:`BAR_COLUMNS`, sorted by timestamp then ticker::
 
-        frame = load_month(root, "2024-03")
+        frame = load_month("2024-03")
         realized, market = evaluation_inputs(frame, ALPACA_SCHEMA, decisions, [300, 900],
                                              spread_lookback=1800)
 
     ``point_in_time`` keeps each day's rows only for that day's S&P 500
     members; by default a name added or removed mid-month is kept all month.
-    ``root`` may be a Hub spec (``hf://datasets/<org>/<repo>/<subdir>``).
+    ``root`` is a directory or a Hub spec (``hf://datasets/<org>/<repo>``);
+    ``None`` is :func:`default_root`.
     """
-    local = resolve_root(root, f"{month}-01", f"{month}-01")
+    local = resolve_root(root or default_root(), f"{month}-01", f"{month}-01")
     meta = read_month_meta(local, month)
     mdir = month_path(local, month)
     parts: list[dict[str, NDArray]] = []
@@ -184,7 +199,7 @@ def load_month(root: str | Path, month: str, *,
     return {k: v[order] for k, v in frame.items()}
 
 
-def decision_times(root: str | Path, month: str, step_seconds: int = 300, *,
+def decision_times(month: str, root: str | Path | None = None, step_seconds: int = 300, *,
                    skip_open_seconds: int | None = None,
                    stop_before_close_seconds: int = 0) -> NDArray[np.int64]:
     """Decision timestamps on each regular session of the month, every ``step_seconds``.
@@ -194,7 +209,8 @@ def decision_times(root: str | Path, month: str, step_seconds: int = 300, *,
     ``stop_before_close_seconds`` before the close. Early closes come from
     Alpaca's calendar, stored with the month.
     """
-    meta = read_month_meta(resolve_root(root, f"{month}-01", f"{month}-01"), month)
+    meta = read_month_meta(resolve_root(root or default_root(), f"{month}-01", f"{month}-01"),
+                           month)
     skip = step_seconds if skip_open_seconds is None else skip_open_seconds
     out: list[int] = []
     for day in meta["days"]:

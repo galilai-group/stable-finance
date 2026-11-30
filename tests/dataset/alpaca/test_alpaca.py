@@ -15,12 +15,13 @@ from stable_finance.dataset.datasets.alpaca import (
     month_members,
     parse_constituents,
 )
+from stable_finance.dataset.datasets.alpaca.audit import audit, repair
 from stable_finance.dataset.datasets.alpaca.download import (
     AlpacaClient,
     day_arrays,
     download_month,
 )
-from stable_finance.dataset.datasets.alpaca.spec import session_epochs
+from stable_finance.dataset.datasets.alpaca.spec import ALPACA_HUB, default_root, session_epochs
 from stable_finance.evaluation.inputs import evaluation_inputs
 
 CSV = (
@@ -126,13 +127,13 @@ def test_a_month_downloads_resumes_and_loads_for_evaluation(tmp_path):
         download_month(client, tmp_path, "2024-03", snapshots=snapshots, timeframe="5Min",
                        today=dt.date(2024, 4, 1), log=lambda *_: None)
 
-    frame = load_month(tmp_path, "2024-03")
+    frame = load_month("2024-03", tmp_path)
     assert len(frame["timestamp"]) == 4 * 600 and np.all(np.diff(frame["timestamp"]) >= 0)
-    pit = load_month(tmp_path, "2024-03", point_in_time=True)
+    pit = load_month("2024-03", tmp_path, point_in_time=True)
     assert set(pit["ticker"][pit["timestamp"] > session_epochs("2024-03-11", "00:00", "00:00")[0]]) \
         == {"AAA", "CCC"}
 
-    decisions = decision_times(tmp_path, "2024-03", 300, stop_before_close_seconds=900)
+    decisions = decision_times("2024-03", tmp_path, 300, stop_before_close_seconds=900)
     assert decisions[0] == session_epochs("2024-03-07", "09:35", "09:35")[0]
     assert decisions.max() <= session_epochs("2024-03-11", "12:45", "12:45")[0]
     realized, market = evaluation_inputs(frame, ALPACA_SCHEMA, decisions, [300, 900],
@@ -140,3 +141,32 @@ def test_a_month_downloads_resumes_and_loads_for_evaluation(tmp_path):
     assert realized.values.shape == (len(decisions), 4, 2)
     assert np.isfinite(realized.values).mean() > 0.9
     assert json.loads((tmp_path / "2024/03/month.json").read_text())["complete"]
+
+
+def test_the_default_root_is_alpaca_dir_else_the_hub(monkeypatch):
+    monkeypatch.delenv("ALPACA_DIR", raising=False)
+    assert default_root() == ALPACA_HUB
+    monkeypatch.setenv("ALPACA_DIR", "/somewhere")
+    assert default_root() == "/somewhere"
+
+
+def test_audit_flags_a_mis_scaled_name_and_repair_restores_it(tmp_path):
+    client = FakeClient()
+    download_month(client, tmp_path, "2024-03", snapshots=parse_constituents(CSV),
+                   today=dt.date(2024, 4, 1), log=lambda *_: None)
+    path = tmp_path / "2024/03/2024-03-07.npz"
+    with np.load(path) as z:
+        day = {k: z[k] for k in z.files}
+    good = day["close"].copy()
+    scaled = day["tickers"][day["ticker"]] == "AAA"
+    for c in ("open", "high", "low", "close", "vwap"):
+        day[c] = np.where(scaled, day[c] * 3, day[c])
+    np.savez(path, **day)
+
+    bad = audit(client, tmp_path, log=lambda *_: None)
+    assert list(bad) == ["AAA"] and bad["AAA"][0][0] == "2024-03-07"
+    assert repair(client, tmp_path, bad, ["AAA"], log=lambda *_: None) == 1
+    with np.load(path) as z:
+        np.testing.assert_allclose(z["close"], good)
+    assert audit(client, tmp_path, log=lambda *_: None) == {}
+    assert json.loads((tmp_path / "audit.json").read_text())["bad"] == {}

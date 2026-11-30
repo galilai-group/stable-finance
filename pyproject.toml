@@ -43,7 +43,8 @@ sf-build-targets = "stable_finance.dataset.datasets.market1t.tables:main"       
 sf-daystore = "stable_finance.dataset.datasets.market1t.daystore:main"           # dense MDS -> day-major store
 sf-industry-map = "stable_finance.dataset.datasets.market1t.ingest:industry_main"      # Market-1T: (month, ticker) -> FF49
 sf-reshard = "stable_finance.dataset.datasets.market1t.mosaic:reshard_main"      # date-ordered copy of a month
-sf-alpaca-download = "stable_finance.dataset.datasets.alpaca.download:main"      # Alpaca: S&P 500 bars, by month
+sf-alpaca-download = "stable_finance.dataset.datasets.alpaca.download:main"
+sf-alpaca-audit = "stable_finance.dataset.datasets.alpaca.audit:main"      # Alpaca: S&P 500 bars, by month
 
 [dependency-groups]
 dev = [
