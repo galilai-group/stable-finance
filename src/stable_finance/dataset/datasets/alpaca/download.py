@@ -99,11 +99,10 @@ class AlpacaClient:
                     return json.loads(response.read())
             except urllib.error.HTTPError as error:
                 body = error.read().decode(errors="replace")[:300]
-                if error.code == 429 or error.code >= 500:
-                    if attempt < self.max_retries:
-                        retry_after = error.headers.get("Retry-After")
-                        time.sleep(float(retry_after) if retry_after else 2.0 ** attempt)
-                        continue
+                if (error.code == 429 or error.code >= 500) and attempt < self.max_retries:
+                    retry_after = error.headers.get("Retry-After")
+                    time.sleep(float(retry_after) if retry_after else 2.0 ** attempt)
+                    continue
                 raise AlpacaError(f"HTTP {error.code} from {url}: {body}") from error
             except urllib.error.URLError as error:
                 if attempt < self.max_retries:
@@ -149,7 +148,7 @@ def _rfc3339(epoch: int) -> str:
 
 
 def _epoch(stamp: str) -> int:
-    return int(dt.datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp())
+    return int(dt.datetime.fromisoformat(stamp).timestamp())
 
 
 def day_arrays(bars: dict[str, list[dict]], *, session: tuple[int, int],

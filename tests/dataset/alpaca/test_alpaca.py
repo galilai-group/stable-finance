@@ -21,7 +21,11 @@ from stable_finance.dataset.datasets.alpaca.download import (
     day_arrays,
     download_month,
 )
-from stable_finance.dataset.datasets.alpaca.spec import ALPACA_HUB, default_root, session_epochs
+from stable_finance.dataset.datasets.alpaca.spec import (
+    ALPACA_HUB,
+    default_root,
+    session_epochs,
+)
 from stable_finance.evaluation.inputs import evaluation_inputs
 
 CSV = (
@@ -87,7 +91,7 @@ def test_membership_is_every_snapshot_in_force_during_the_month():
 
 def test_bars_are_stamped_at_their_end_and_kept_inside_the_session():
     open_, close = session_epochs("2024-03-07", "09:30", "16:00")
-    stamp = lambda s: dt.datetime.fromtimestamp(s, dt.UTC).isoformat()   # noqa: E731
+    stamp = lambda s: dt.datetime.fromtimestamp(s, dt.UTC).isoformat()
     bars = {"X": [{"t": stamp(open_ - 60), "o": 1, "h": 1, "l": 1, "c": 1, "v": 1, "vw": 1, "n": 1},
                   {"t": stamp(open_), "o": 2, "h": 2, "l": 2, "c": 2, "v": 1, "vw": 2, "n": 1},
                   {"t": stamp(close - 60), "o": 3, "h": 3, "l": 3, "c": 3, "v": 1, "vw": 3, "n": 1}]}
@@ -107,7 +111,7 @@ def test_a_month_downloads_resumes_and_loads_for_evaluation(tmp_path):
     assert meta["complete"] and meta["symbols"] == ["AAA", "BBB", "CCC", "OLD"]
     assert [d["rows"] for d in meta["days"]] == [4 * 390, 4 * 210]   # early close kept short
     assert meta["asof"] == {"OLD": None}
-    days = lambda calls: [c for c in calls if c["adjustment"] == "split"]   # noqa: E731
+    days = lambda calls: [c for c in calls if c["adjustment"] == "split"]
     assert {(c["start"][:10], c["asof"]) for c in days(client.calls) if "OLD" in c["symbols"]} \
         == {("2024-03-07", None), ("2024-03-11", None)}
     assert all(c["asof"] == c["start"][:10] for c in days(client.calls) if "OLD" not in c["symbols"])
@@ -136,7 +140,7 @@ def test_a_month_downloads_resumes_and_loads_for_evaluation(tmp_path):
     decisions = decision_times("2024-03", tmp_path, 300, stop_before_close_seconds=900)
     assert decisions[0] == session_epochs("2024-03-07", "09:35", "09:35")[0]
     assert decisions.max() <= session_epochs("2024-03-11", "12:45", "12:45")[0]
-    realized, market = evaluation_inputs(frame, ALPACA_SCHEMA, decisions, [300, 900],
+    realized, _ = evaluation_inputs(frame, ALPACA_SCHEMA, decisions, [300, 900],
                                          spread_lookback=1800)
     assert realized.values.shape == (len(decisions), 4, 2)
     assert np.isfinite(realized.values).mean() > 0.9
