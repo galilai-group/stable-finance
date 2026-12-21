@@ -12,7 +12,16 @@ from stable_finance.evaluation.trades.rebalance import (
     allocate,
     rebalance,
 )
-from stable_finance.evaluation.trades.rl import ParametricPolicy, to_weights
+from stable_finance.evaluation.trades.rl import (
+    ExecutionEnv,
+    ParametricPolicy,
+    Payoff,
+    ReplayBuffer,
+    Rollout,
+    collect,
+    rollout,
+    to_weights,
+)
 from stable_finance.evaluation.trades.rules import (
     edge_to_cost,
     persistent_selection,
@@ -23,14 +32,20 @@ __all__ = [
     "DEFAULT_SOLVER",
     "REBALANCE_SOLVERS",
     "RESTART_MAX_ITER",
+    "ExecutionEnv",
     "MeanVarianceAllocator",
     "ParametricPolicy",
+    "Payoff",
+    "ReplayBuffer",
+    "Rollout",
     "allocate",
+    "collect",
     "edge_to_cost",
     "no_trade_band",
     "partial_adjustment",
     "persistent_selection",
     "rebalance",
+    "rollout",
     "threshold_selection",
     "to_weights",
 ]
