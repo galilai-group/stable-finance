@@ -9,4 +9,5 @@ through :mod:`stable_finance.dataset.ingest` instead.
 
 ``market1t``  the Polygon-derived one-second US-equity dataset, Market-1T
 ``alpaca``    S&P 500 OHLCV bars downloaded from Alpaca, by month
+``wrds_costs`` what each stock-day cost to trade (spreads and EFQ), from WRDS
 """
