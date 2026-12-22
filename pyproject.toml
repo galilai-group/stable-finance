@@ -24,6 +24,17 @@ mds = [
 hf = [
     "huggingface-hub>=0.30",
 ]
+# The stock-day cost table (dataset/datasets/wrds_costs): reading it needs
+# pandas and pyarrow; rebuilding it from WRDS also needs psycopg2.
+costs = [
+    "pandas>=2.3.0",
+    "pyarrow>=17.0",
+]
+wrds = [
+    "pandas>=2.3.0",
+    "psycopg2-binary>=2.9",
+    "pyarrow>=17.0",
+]
 # For the scripts under experiments/: result tables and figures. The library
 # itself never imports these.
 experiments = [
@@ -45,6 +56,8 @@ sf-industry-map = "stable_finance.dataset.datasets.market1t.ingest:industry_main
 sf-reshard = "stable_finance.dataset.datasets.market1t.mosaic:reshard_main"      # date-ordered copy of a month
 sf-alpaca-download = "stable_finance.dataset.datasets.alpaca.download:main"
 sf-alpaca-audit = "stable_finance.dataset.datasets.alpaca.audit:main"      # Alpaca: S&P 500 bars, by month
+sf-wrds-costs-build = "stable_finance.dataset.datasets.wrds_costs.build:main"  # stock-day costs: WRDS -> table -> Hub
+sf-wrds-costs-audit = "stable_finance.dataset.datasets.wrds_costs.audit:main"  # stock-day costs: check a table
 
 [dependency-groups]
 dev = [

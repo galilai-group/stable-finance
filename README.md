@@ -59,6 +59,9 @@ src/stable_finance/
                            spec, ingest, mosaic, views, daystore, tables
     datasets/alpaca/       S&P 500 OHLCV bars from Alpaca, a month at a time:
                            spec (schema, membership, reader), download, audit
+    datasets/wrds_costs/   what each US stock-day cost to trade (spreads in bp
+                           and the EFQ), from WRDS: spec (table, rules, reader),
+                           build (WRDS -> table -> private Hub), audit
 tests/                     mirrors the package: dataset/ and evaluation/<stage>/
 ```
 
@@ -162,6 +165,49 @@ frame = load_month("2024-03")                     # or load_month("2024-03", "/d
 decisions = decision_times("2024-03", step_seconds=300, stop_before_close_seconds=900)
 realized, market = sf.evaluation_inputs(frame, ALPACA_SCHEMA, decisions, [300, 900],
                                         spread_lookback=1800)
+```
+
+## What each stock-day cost to trade (WRDS)
+
+A table of one row per US stock-day, 2009-2024: the session's time-weighted
+quoted spread and dollar-weighted effective spread in basis points (WRDS
+Intraday Indicators), their ratio the EFQ, and `cost_bp`, the round-trip cost
+in bp of the price (`efq x quoted_bp`; one way pays half). Two rules make the
+charged EFQ, both options of the reader: the ratio is clipped to `[0, 2]`
+(`cap`), and a stock-day without a usable ratio, or not in the table, is
+charged that day's median (`fill`). The defaults reproduce the cost the
+causal-fwm-v1 policy heads were trained and graded at. Every column is
+defined in `dataset/datasets/wrds_costs/spec.py` and in the dataset card.
+
+The table is on the Hub as the private dataset `Humzahm/wrds-stock-day-costs`
+(derived from licensed WRDS data: for named collaborators, not for
+redistribution) and is the default root; `$WRDS_COSTS_DIR` points readers at
+a local copy (needs `uv sync --extra costs`, plus `--extra hf` for the Hub).
+With quotes, multiply the quoted spread at each decision by the measured EFQ;
+on bars without quotes (Alpaca), charge the cost in basis points, which sets
+each decision's `half_spread` to `cost_bp / 2` bp, marked as estimated, so
+`cross` at the default `efq=1` pays `cost_bp` per round trip:
+
+```python
+from stable_finance.dataset.datasets.wrds_costs import CostTable, with_stock_day_cost
+
+table = CostTable([2024])                         # or CostTable([2024], "/data/wrds_costs")
+efq = table.on_grid("efq", market.decisions, market.assets)
+report = sf.run_backtest(forecast, realized, market=market, efq=efq)          # with quotes
+report = sf.run_backtest(forecast, realized, market=with_stock_day_cost(market, table),
+                         config=sf.DEFAULT_BACKTEST.replace(cost_model="cross"))  # bars
+```
+
+A name the table does not list that day has no bp cost and is not traded
+there. With WRDS access the table rebuilds from scratch, and `publish`
+uploads it, private:
+
+```bash
+uv sync --extra wrds --extra hf
+sf-wrds-costs-build pull  --out /data/wrds_iid --universe universe.parquet   # raw extract, stays local
+sf-wrds-costs-build table --extract /data/wrds_iid --out /data/wrds_costs
+sf-wrds-costs-audit --root /data/wrds_costs
+sf-wrds-costs-build publish --root /data/wrds_costs
 ```
 
 ## Forecasts to a target, to trades
