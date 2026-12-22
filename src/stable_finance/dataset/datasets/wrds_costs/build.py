@@ -243,8 +243,14 @@ reference loader charges it the day's median `efq` and treats its bp cost as unk
 
 ## Universe
 
-NYSE, AMEX and Nasdaq common stock with a previous close of at least $5 (from CRSP), matched to
-WRDS on the day and the ticker. {stats}
+NYSE, AMEX and Nasdaq common stock with a previous close of at least $5 (from CRSP: share type NS,
+EQTY / COM, US-incorporated, issuer CORP or ACOR), matched to WRDS on the day and the ticker.
+{stats}
+
+So REITs and companies incorporated outside the US are NOT in the table (SPG, PLD, EQIX, O; ACN,
+MDT, CB, LIN, SLB, ...). Against the point-in-time S&P 500 (the Alpaca store, 2016-2024) that is
+the main gap: 86-89% of its stock-days have a row. Early-year names the Alpaca store keeps under a
+later name (BKNG for PCLN in 2016) do not match either.
 
 ## Rebuilding
 

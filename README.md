@@ -199,7 +199,9 @@ report = sf.run_backtest(forecast, realized, market=with_stock_day_cost(market, 
 ```
 
 A name the table does not list that day has no bp cost and is not traded
-there. With WRDS access the table rebuilds from scratch, and `publish`
+there. The table was built for US-incorporated common stock (CRSP), so REITs
+and companies incorporated abroad have no rows: 86-89% of the S&P 500's
+stock-days in the Alpaca store (2016-2024) are covered. With WRDS access the table rebuilds from scratch, and `publish`
 uploads it, private:
 
 ```bash
