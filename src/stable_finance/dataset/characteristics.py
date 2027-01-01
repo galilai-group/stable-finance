@@ -49,35 +49,83 @@ def volatilities(daily, when, lookback, min_days: int = MIN_DAYS):
     equal-weighted mean of the names observed each day; each name's
     idiosyncratic volatility is the residual of its daily returns on it.
     """
-    days = np.unique(np.concatenate([d for d, _, _ in daily])) if daily else np.zeros(0, int)
-    panel = np.full((len(days), len(daily)), np.nan)
+    n_when = len(when)
+    n_names = len(daily)
+    idio = np.full((n_when, n_names), np.nan, dtype=np.float64)
+    mvol = np.full(n_when, np.nan, dtype=np.float64)
+    if n_when == 0 or n_names == 0:
+        return idio, np.broadcast_to(mvol[:, None], idio.shape).copy()
+
+    non_empty = [d for d, _, _ in daily if len(d)]
+    days = (
+        np.unique(np.concatenate(non_empty))
+        if non_empty
+        else np.zeros(0, dtype=np.int64)
+    )
+    panel = np.full((len(days), n_names), np.nan, dtype=np.float64)
     ends = np.zeros(len(days), dtype=np.int64)
     for j, (d, e, r) in enumerate(daily):
+        if not len(d):
+            continue
         rows = np.searchsorted(days, d)
         panel[rows, j] = r
         np.maximum.at(ends, rows, e)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)          # an all-NaN day is NaN
         market = np.nanmean(panel, axis=1) if len(days) else np.zeros(0)
-    lo = np.searchsorted(ends, when - lookback, side="right")
-    hi = np.searchsorted(ends, when, side="right")
-    idio = np.full((len(when), len(daily)), np.nan)
-    mvol = np.full(len(when), np.nan)
-    for t in range(len(when)):
-        m = market[lo[t]:hi[t]]
-        rows = panel[lo[t]:hi[t]]
-        ok_m = np.isfinite(m)
-        if ok_m.sum() >= min_days:
-            mvol[t] = np.std(m[ok_m], ddof=1) * np.sqrt(252) * 100
-        for j in range(len(daily)):
-            r = rows[:, j]
-            ok = np.isfinite(r) & ok_m
-            if ok.sum() < min_days:
-                continue
-            x, y = m[ok], r[ok]
-            beta = np.cov(x, y, ddof=1)[0, 1] / max(np.var(x, ddof=1), 1e-30)
-            resid = y - y.mean() - beta * (x - x.mean())
-            idio[t, j] = np.std(resid, ddof=2) * np.sqrt(252) * 100
+
+    when_arr = np.asarray(when, dtype=np.int64)
+    lo = np.searchsorted(ends, when_arr - lookback, side="right")
+    hi = np.searchsorted(ends, when_arr, side="right")
+
+    # Deduplicate identical [lo, hi) windows (e.g. all intraday decisions on one day).
+    bounds = np.empty((n_when, 2), dtype=np.int64)
+    bounds[:, 0] = lo
+    bounds[:, 1] = hi
+    uniq_bounds, inv = np.unique(bounds, axis=0, return_inverse=True)
+
+    scale = np.sqrt(252.0) * 100.0
+    finite_panel = np.isfinite(panel)
+    finite_market = np.isfinite(market)
+    uniq_mvol = np.full(len(uniq_bounds), np.nan, dtype=np.float64)
+    uniq_idio = np.full((len(uniq_bounds), n_names), np.nan, dtype=np.float64)
+
+    for u, (start, stop) in enumerate(uniq_bounds.tolist()):
+        if stop - start < min_days:
+            continue
+        m = market[start:stop]
+        ok_m = finite_market[start:stop]
+        n_m = int(ok_m.sum())
+        if n_m >= min_days and n_m > 1:
+            uniq_mvol[u] = np.std(m[ok_m], ddof=1) * scale
+
+        ok = finite_panel[start:stop] & ok_m[:, None]  # (W, M)
+        n = ok.sum(axis=0)  # (M,)
+        active = (n >= min_days) & (n > 2)
+        if not active.any():
+            continue
+        mask = ok[:, active]  # (W, A)
+        cnt = n[active].astype(np.float64)  # (A,)
+        x = np.where(mask, m[:, None], 0.0)
+        y = np.where(mask, panel[start:stop, active], 0.0)
+        mx = x.sum(axis=0) / cnt
+        my = y.sum(axis=0) / cnt
+        dx = np.where(mask, m[:, None] - mx[None, :], 0.0)
+        dy = np.where(mask, panel[start:stop, active] - my[None, :], 0.0)
+        denom = cnt - 1.0
+        var_x = (dx * dx).sum(axis=0) / denom
+        cov_xy = (dx * dy).sum(axis=0) / denom
+        beta = cov_xy / np.maximum(var_x, 1e-30)
+        resid = np.where(mask, dy - beta[None, :] * dx, 0.0)
+        r_mean = resid.sum(axis=0) / cnt
+        centered = np.where(mask, resid - r_mean[None, :], 0.0)
+        uniq_idio[u, active] = (
+            np.sqrt((centered * centered).sum(axis=0) / (cnt - 2.0)) * scale
+        )
+
+    inv = inv.reshape(-1)
+    mvol[:] = uniq_mvol[inv]
+    idio[:] = uniq_idio[inv]
     return idio, np.broadcast_to(mvol[:, None], idio.shape).copy()
 
 

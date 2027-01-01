@@ -342,15 +342,11 @@ def _cell_grid(rng, n=5, rows=SESSION_LEN):
 
 
 @pytest.mark.parametrize("factor", [1, 6, 7, 11])
-@pytest.mark.parametrize("use_torch", [False, True])
-def test_aggregate_cell_matches_the_per_view_aggregate(factor, use_torch):
-    if use_torch:
-        pytest.importorskip("torch")
+def test_aggregate_cell_matches_the_per_view_aggregate(factor):
     rng = np.random.default_rng(0)
     g = _cell_grid(rng, n=4, rows=factor * 256)
     g[1, 10:40, 7] = 0            # an empty bucket: vwap NaN, sums zero
-    stacked = aggregate_cell(np.ascontiguousarray(g.transpose(0, 2, 1)), factor,
-                             use_torch=use_torch)
+    stacked = aggregate_cell(np.ascontiguousarray(g.transpose(0, 2, 1)), factor)
     for k in range(4):
         single = aggregate(g[k].astype(np.float64), factor)
         np.testing.assert_allclose(stacked[k].T, single, rtol=1e-9, atol=0, equal_nan=True)

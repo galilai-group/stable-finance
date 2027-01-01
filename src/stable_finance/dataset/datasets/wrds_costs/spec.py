@@ -66,7 +66,6 @@ with WRDS access.
 
 from __future__ import annotations
 
-import datetime as dt
 import os
 from collections.abc import Iterable
 from pathlib import Path
@@ -81,6 +80,7 @@ from stable_finance.dataset.datasets.market1t.spec import (
     parse_hub,
 )
 from stable_finance.dataset.market import MarketData
+from stable_finance.evaluation.inputs import calendar_dates
 
 # ── the table ────────────────────────────────────────────────────────────────
 
@@ -236,11 +236,7 @@ def load_year(year: int, root: str | Path | None = None,
 
 def decision_dates(decisions: ArrayLike) -> NDArray[np.str_]:
     """Each decision's trading day, ``YYYY-MM-DD`` in New York, from epoch seconds."""
-    stamps = np.asarray(decisions)
-    if stamps.dtype.kind == "M":
-        stamps = stamps.astype("datetime64[s]").astype(np.int64)
-    return np.asarray([dt.datetime.fromtimestamp(int(s), EASTERN_TIME).strftime("%Y-%m-%d")
-                       for s in stamps.tolist()])
+    return calendar_dates(decisions, EASTERN_TIME)
 
 
 class CostTable:
