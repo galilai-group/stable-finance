@@ -50,7 +50,10 @@ returns in the lookback, and the time trend from the decision's date. A
 
 from __future__ import annotations
 
+import datetime as dt
+import sys
 from collections.abc import Mapping
+from zoneinfo import ZoneInfo
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -65,7 +68,7 @@ from stable_finance.dataset.market import MarketData, bar_half_spread
 from stable_finance.dataset.schema import FeatureSchema, price_values, resolve_price
 from stable_finance.evaluation.returns.contract import ForwardReturns
 
-__all__ = ["epoch_seconds", "evaluation_inputs", "to_grid"]
+__all__ = ["calendar_dates", "epoch_seconds", "evaluation_inputs", "to_grid"]
 
 
 def epoch_seconds(values) -> NDArray[np.int64]:
@@ -81,6 +84,31 @@ def epoch_seconds(values) -> NDArray[np.int64]:
     if array.dtype.kind == "f" and np.all(np.isfinite(array)) and np.all(array == np.floor(array)):
         return array.astype(np.int64)
     raise TypeError(f"cannot read timestamps of dtype {array.dtype}")
+
+
+def calendar_dates(
+    timestamps: ArrayLike, timezone: str | ZoneInfo = "America/New_York"
+) -> NDArray[np.str_]:
+    """Calendar date ``YYYY-MM-DD`` of each timestamp in ``timezone``.
+
+    Every IANA offset and DST transition falls on a 15-minute boundary, so
+    each 900-second UTC bucket maps to one local calendar date.
+    """
+    zone = ZoneInfo(timezone) if isinstance(timezone, str) else timezone
+    sec = epoch_seconds(timestamps)
+    if sec.size == 0:
+        return np.empty(sec.shape, dtype="U10")
+    quarters, inverse = np.unique(
+        np.floor_divide(sec.ravel(), 900), return_inverse=True
+    )
+    dates = np.array(
+        [
+            dt.datetime.fromtimestamp(int(q) * 900, zone).strftime("%Y-%m-%d")
+            for q in quarters.tolist()
+        ],
+        dtype="U10",
+    )
+    return dates[inverse].reshape(sec.shape)
 
 
 def _window_prices(stamps, prices, weights, starts, window):
@@ -133,6 +161,91 @@ def _estimated_half_spread(stamps, high, low, close, when, lookback):
     return np.sqrt(np.maximum(mean, 0.0)) / 2
 
 
+def _null_mask(values) -> NDArray[np.bool_]:
+    """Which entries of an object array are None, NaN or pandas ``NA``."""
+    pandas = sys.modules.get("pandas")  # pd.NA can only be here if pandas is loaded
+    if pandas is not None:
+        return np.asarray(pandas.isna(values), dtype=bool)
+    null = [v is None or v != v for v in values]  # noqa: PLR0124
+    return np.array(null, dtype=bool)
+
+
+def _extract_asset_ids(
+    frame: Mapping,
+    asset: str | None,
+    columns: list[str],
+    n_rows: int,
+) -> tuple[NDArray[np.int32], NDArray[np.str_]]:
+    """Return ``(asset_ids: int32[N], sorted_assets: str[M])`` without scanning strings per asset.
+
+    Handles string arrays, dictionary-encoded PyArrow arrays, and pandas
+    Categoricals. A row with no asset is refused: it belongs to no series.
+    """
+    if asset is None or asset not in columns:
+        return np.zeros(n_rows, dtype=np.int32), np.array(["series"], dtype=str)
+
+    raw = frame[asset]
+
+    # PyArrow arrays, chunked or not.
+    if hasattr(raw, "null_count") and hasattr(raw, "type"):
+        if raw.null_count:
+            raise ValueError(f"{raw.null_count} rows have a null {asset!r}")
+        if hasattr(raw, "combine_chunks"):
+            raw = raw.combine_chunks()
+        if hasattr(raw, "indices"):
+            return _canonicalize_vocab_ids(
+                np.asarray(raw.indices.to_numpy(zero_copy_only=False)),
+                raw.dictionary.to_pylist(),
+                asset,
+            )
+        raw = raw.to_numpy(zero_copy_only=False)
+
+    # pandas Categorical / Series with CategoricalDtype; a missing value is code -1.
+    cat = getattr(raw, "cat", raw)
+    if hasattr(cat, "categories") and hasattr(cat, "codes"):
+        return _canonicalize_vocab_ids(np.asarray(cat.codes), cat.categories, asset)
+
+    arr = np.asarray(raw)
+    if arr.dtype.kind in "Of":
+        nulls = int(_null_mask(arr).sum())
+        if nulls:
+            raise ValueError(f"{nulls} rows have a null {asset!r}")
+    assets, ids = np.unique(arr.astype(str, copy=False), return_inverse=True)
+    return ids.astype(np.int32, copy=False), assets
+
+
+def _canonicalize_vocab_ids(
+    ids: NDArray[np.integer], vocab, asset: str
+) -> tuple[NDArray[np.int32], NDArray[np.str_]]:
+    """IDs into the sorted, distinct names observed; names listed twice are one asset."""
+    vocab = np.asarray(vocab, dtype=object)
+    if not len(ids):
+        return np.empty(0, dtype=np.int32), np.empty(0, dtype=str)
+    if ids.min() < 0 or ids.max() >= len(vocab):
+        bad = int(((ids < 0) | (ids >= len(vocab))).sum())
+        raise ValueError(
+            f"{bad} rows have a null {asset!r}, or a code outside its "
+            f"{len(vocab)}-name vocabulary"
+        )
+    present = np.flatnonzero(np.bincount(ids.astype(np.int64, copy=False)))
+    if _null_mask(vocab[present]).any():
+        raise ValueError(f"the {asset!r} vocabulary names an observed code null")
+    assets, inverse = np.unique(vocab[present].astype(str), return_inverse=True)
+    remap = np.empty(len(vocab), dtype=np.int32)
+    remap[present] = inverse
+    return remap[ids], assets
+
+
+def _is_sorted_by_asset_time(ids: NDArray[np.int32], stamps: NDArray[np.int64]) -> bool:
+    if len(ids) <= 1:
+        return True
+    diff_id = ids[1:] - ids[:-1]
+    if (diff_id < 0).any():
+        return False
+    same = diff_id == 0
+    return bool(not same.any() or (stamps[1:][same] >= stamps[:-1][same]).all())
+
+
 def evaluation_inputs(
     frame: Mapping,
     schema: FeatureSchema,
@@ -182,15 +295,19 @@ def evaluation_inputs(
     annualized by 252 and in percent, and both NaN with fewer than twenty
     days. ``time_trend``, months since June 1926, comes from the decisions.
     """
-    columns = list(frame.columns) if hasattr(frame, "columns") else list(frame.keys())
+    if hasattr(frame, "column_names"):
+        columns = list(frame.column_names)
+    elif hasattr(frame, "columns"):
+        columns = list(frame.columns)
+    else:
+        columns = list(frame.keys())
     missing = [c for c in (time, *schema.columns) if c not in columns]
     if missing:
         raise KeyError(f"table has no columns {missing}")
     price = resolve_price(schema, price)
     stamps = epoch_seconds(frame[time])
-    values = np.column_stack([np.asarray(frame[c], dtype=np.float64) for c in schema.columns])
-    labels = (np.asarray(frame[asset]).astype(str) if asset is not None and asset in columns
-              else np.full(len(stamps), "series"))
+    asset_ids, assets = _extract_asset_ids(frame, asset, columns, len(stamps))
+    raw_cols = [np.asarray(frame[c]) for c in schema.columns]
     when = epoch_seconds(np.asarray(decisions))
     hs = np.asarray(horizons, dtype=np.int64).ravel()
     if when.ndim != 1 or not len(when) or not len(hs) or (hs <= 0).any():
@@ -222,7 +339,6 @@ def evaluation_inputs(
         raise ValueError("adv_lookback needs a price: vwap, close or mid")
     buy_role, sell_role = next(((b, s) for b, s in (("ask_price", "bid_price"), ("low", "high"))
                                 if schema.has(b, s)), (None, None))
-    assets = np.unique(labels)
     roles = tuple(schema.role_map)
     returns = np.full((len(when), len(assets), len(hs)), np.nan)
     market = np.full((len(roles), len(when), len(assets)), np.nan)
@@ -230,12 +346,45 @@ def evaluation_inputs(
     estimated = np.full((len(when), len(assets)), np.nan)
     adv = np.full((len(when), len(assets)), np.nan)
     arrival = np.full((4, len(when), len(assets)), np.nan)   # bid, ask, bid size, ask size
-    daily = []                                   # per asset: (day end stamps, returns)
+    # Per asset: (days, day end stamps, returns); empty for one with no observations.
+    empty = np.empty(0, dtype=np.int64)
+    daily = [(empty, empty, np.empty(0))] * len(assets)
     role_columns = [schema.role_index(r) for r in roles]
-    for j, name in enumerate(assets):
-        rows = np.flatnonzero(labels == name)
-        order = rows[np.argsort(stamps[rows], kind="stable")]
-        ts, x = stamps[order], values[order]
+
+    # Single O(N log N) sort (or O(N) zero-copy fast path when already (ticker, timestamp)-sorted)
+    # followed by O(1) span slicing per ticker instead of O(N_assets * N_rows) string scans.
+    already_sorted = _is_sorted_by_asset_time(asset_ids, stamps)
+    if already_sorted:
+        sorted_ids = asset_ids
+        sorted_stamps = stamps
+        order = None
+    else:
+        order = np.lexsort((stamps, asset_ids))
+        sorted_ids = asset_ids[order]
+        sorted_stamps = stamps[order]
+
+    if len(sorted_ids):
+        uniq_ids, span_starts = np.unique(sorted_ids, return_index=True)
+        span_stops = np.r_[span_starts[1:], len(sorted_ids)]
+    else:
+        uniq_ids = np.empty(0, dtype=np.int32)
+        span_starts = np.empty(0, dtype=np.int64)
+        span_stops = np.empty(0, dtype=np.int64)
+
+    n_cols = len(schema.columns)
+    for j, lo_s, hi_s in zip(
+        uniq_ids.tolist(), span_starts.tolist(), span_stops.tolist()
+    ):
+        ts = sorted_stamps[lo_s:hi_s]
+        if order is None:
+            x = np.empty((hi_s - lo_s, n_cols), dtype=np.float64)
+            for c_idx, col in enumerate(raw_cols):
+                x[:, c_idx] = col[lo_s:hi_s]
+        else:
+            idx_slice = order[lo_s:hi_s]
+            x = np.empty((hi_s - lo_s, n_cols), dtype=np.float64)
+            for c_idx, col in enumerate(raw_cols):
+                x[:, c_idx] = col[idx_slice]
         p = price_values(x, schema, price)
         w = (np.nan_to_num(x[:, schema.role_index("volume")], nan=0.0) if price == "vwap"
              else np.isfinite(p).astype(np.float64))
@@ -251,7 +400,7 @@ def evaluation_inputs(
         best[0, :, j] = _range_extreme(buy, lo, hi, np.minimum, np.inf)
         best[1, :, j] = _range_extreme(sell, lo, hi, np.maximum, -np.inf)
         if vol_lookback is not None:
-            daily.append(daily_returns(ts, p))
+            daily[j] = daily_returns(ts, p)
         if adv_lookback is not None:
             adv[:, j] = average_daily_dollar_volume(
                 ts, x[:, schema.role_index("volume")], x[:, schema.role_index(adv_price)],
